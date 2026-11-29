@@ -46,8 +46,13 @@ function isRecoverableSessionError(error: unknown) {
   return /invalid refresh token|refresh token not found|lockmanager lock|over_request_rate_limit|request rate limit reached|too many requests/i.test(message);
 }
 
+function isRecoveryUrl() {
+  if (typeof window === 'undefined') return false;
+  return new URLSearchParams(window.location.hash.slice(1)).get('type') === 'recovery';
+}
+
 export const useSession = create<SessionState>((set, get) => ({
-  ready: !supabase, session: null, profile: null, recovery: false,
+  ready: !supabase, session: null, profile: null, recovery: isRecoveryUrl(),
   init: () => {
     if (!supabase) return;
     if (sessionInitialized) return;
@@ -92,7 +97,7 @@ export const useSession = create<SessionState>((set, get) => ({
         set({ ready: true, session: null, profile: null });
       });
     supabase.auth.onAuthStateChange((event, session) => {
-      set({ session, recovery: event === 'PASSWORD_RECOVERY' });
+      set({ session, recovery: event === 'PASSWORD_RECOVERY' || get().recovery || isRecoveryUrl() });
       void loadProfile(session);
     });
   },
@@ -123,7 +128,7 @@ export const useSession = create<SessionState>((set, get) => ({
     return error ? authMessage(error.message) : null;
   },
   finishRecovery: () => set({ recovery: false }),
-  signOut: async () => { await supabase?.auth.signOut(); set({ session: null, profile: null }); },
+  signOut: async () => { await supabase?.auth.signOut(); set({ session: null, profile: null, recovery: false }); },
   updateProfile: async patch => {
     const { session, profile } = get();
     if (!supabase || !session || !profile) return NOT_CONFIGURED;
