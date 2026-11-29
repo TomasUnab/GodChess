@@ -43,7 +43,7 @@ function clearInvalidAuthStorage() {
 
 function isRecoverableSessionError(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
-  return /invalid refresh token|refresh token not found|lockmanager lock/i.test(message);
+  return /invalid refresh token|refresh token not found|lockmanager lock|over_request_rate_limit|request rate limit reached|too many requests/i.test(message);
 }
 
 export const useSession = create<SessionState>((set, get) => ({
@@ -57,6 +57,7 @@ export const useSession = create<SessionState>((set, get) => ({
         if (!isRecoverableSessionError(event.reason)) return;
         event.preventDefault();
         clearInvalidAuthStorage();
+        void supabase.auth.signOut({ scope: 'local' });
         set({ ready: true, session: null, profile: null });
       });
     }
@@ -66,13 +67,28 @@ export const useSession = create<SessionState>((set, get) => ({
       set({ profile: data as Profile | null });
     };
     void supabase.auth.getSession()
-      .then(async ({ data }) => { set({ session: data.session }); await loadProfile(data.session); set({ ready: true }); })
+      .then(async ({ data, error }) => {
+        if (error) {
+          if (!isRecoverableSessionError(error)) {
+            set({ ready: true });
+            return;
+          }
+          clearInvalidAuthStorage();
+          await supabase.auth.signOut({ scope: 'local' });
+          set({ ready: true, session: null, profile: null });
+          return;
+        }
+        set({ session: data.session });
+        await loadProfile(data.session);
+        set({ ready: true });
+      })
       .catch(error => {
         if (!isRecoverableSessionError(error)) {
           set({ ready: true });
           return;
         }
         clearInvalidAuthStorage();
+        void supabase.auth.signOut({ scope: 'local' });
         set({ ready: true, session: null, profile: null });
       });
     supabase.auth.onAuthStateChange((event, session) => {

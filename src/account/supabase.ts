@@ -19,8 +19,10 @@ const authLock = async <T>(name: string, _acquireTimeout: number, fn: () => Prom
 };
 
 export const supabaseConfigured = Boolean(url && anonKey);
+// Refresh on demand, rather than continuously in the background. This prevents
+// an expired browser session from exhausting Supabase's per-IP refresh quota.
 export const supabase: SupabaseClient | null = supabaseConfigured
-  ? createClient(url!, anonKey!, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce', lock: authLock } })
+  ? createClient(url!, anonKey!, { auth: { persistSession: true, autoRefreshToken: false, detectSessionInUrl: true, flowType: 'pkce', lock: authLock } })
   : null;
 
 /** Where OAuth and email links return to. Never generate a file:// redirect. */
