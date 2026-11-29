@@ -54,7 +54,8 @@ function isRecoveryUrl() {
 export const useSession = create<SessionState>((set, get) => ({
   ready: !supabase, session: null, profile: null, recovery: isRecoveryUrl(),
   init: () => {
-    if (!supabase) return;
+    const client = supabase;
+    if (!client) return;
     if (sessionInitialized) return;
     sessionInitialized = true;
     if (typeof window !== 'undefined') {
@@ -62,16 +63,16 @@ export const useSession = create<SessionState>((set, get) => ({
         if (!isRecoverableSessionError(event.reason)) return;
         event.preventDefault();
         clearInvalidAuthStorage();
-        void supabase.auth.signOut({ scope: 'local' });
+        void client.auth.signOut({ scope: 'local' });
         set({ ready: true, session: null, profile: null });
       });
     }
     const loadProfile = async (session: Session | null) => {
       if (!session) { set({ profile: null }); return; }
-      const { data } = await supabase!.from('profiles').select('id, username, display_name, lichess, chesscom').eq('id', session.user.id).maybeSingle();
+      const { data } = await client.from('profiles').select('id, username, display_name, lichess, chesscom').eq('id', session.user.id).maybeSingle();
       set({ profile: data as Profile | null });
     };
-    void supabase.auth.getSession()
+    void client.auth.getSession()
       .then(async ({ data, error }) => {
         if (error) {
           if (!isRecoverableSessionError(error)) {
@@ -79,7 +80,7 @@ export const useSession = create<SessionState>((set, get) => ({
             return;
           }
           clearInvalidAuthStorage();
-          await supabase.auth.signOut({ scope: 'local' });
+          await client.auth.signOut({ scope: 'local' });
           set({ ready: true, session: null, profile: null });
           return;
         }
@@ -93,10 +94,10 @@ export const useSession = create<SessionState>((set, get) => ({
           return;
         }
         clearInvalidAuthStorage();
-        void supabase.auth.signOut({ scope: 'local' });
+        void client.auth.signOut({ scope: 'local' });
         set({ ready: true, session: null, profile: null });
       });
-    supabase.auth.onAuthStateChange((event, session) => {
+    client.auth.onAuthStateChange((event, session) => {
       set({ session, recovery: event === 'PASSWORD_RECOVERY' || get().recovery || isRecoveryUrl() });
       void loadProfile(session);
     });
