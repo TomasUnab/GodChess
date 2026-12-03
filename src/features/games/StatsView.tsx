@@ -20,11 +20,12 @@ const hasEvals = (pgn: string) => (pgn.match(/\[%eval/g)?.length ?? 0) > 4;
 
 /** Your games in aggregate: where you go wrong on the board, in which phase, and roughly at what level. */
 export function StatsView() {
-  const { prefs, setPrefs } = useStore();
+  const { prefs, setPrefs, training } = useStore();
   const [games, setGames] = useState<StoredGame[] | null>(null);
   const [mode, setMode] = useState<'errors' | 'losses'>('errors');
   const [name, setName] = useState(prefs.playerName);
   const [batch, setBatch] = useState<{ game: number; games: number } | null>(null);
+  const [brilliantOpen, setBrilliantOpen] = useState(false);
   const refresh = () => listGames().then(setGames).catch(() => setGames([]));
   useEffect(() => { void refresh(); }, []);
 
@@ -93,7 +94,16 @@ export function StatsView() {
           {batch ? <span className="meta-line">Analizando {batch.game} de {batch.games}…</span> : <button className="link" onClick={() => void analyseAll()}><Gauge size={14} /> Analizar todas ahora (profundidad 10)</button>}
         </p>
       )}
-      <QualitySection stats={stats} onOpen={id => { const game = games.find(g => g.id === id); if (game) useStore.getState().loadGame(game.pgn, { gameId: id, at: 'start' }); }} />
+      <QualitySection stats={stats} onShowAll={() => setBrilliantOpen(true)} />
+      <PersonalPatterns stats={stats} training={training} />
+      {brilliantOpen && <BrilliantModal entries={stats.brilliant} onClose={() => setBrilliantOpen(false)} onOpen={(id, ply) => {
+        const game = games.find(g => g.id === id); if (!game) return;
+        const store = useStore.getState(); store.loadGame(game.pgn, { gameId: id, at: 'start' });
+        const tree = useStore.getState().tree;
+        const target = mainline(tree).find(nodeId => tree.nodes[nodeId].ply === ply);
+        if (target) useStore.getState().goTo(target);
+        setBrilliantOpen(false);
+      }} />}
       <div className="stats-grid">
         <section>
           <div className="section-row">
@@ -155,6 +165,25 @@ export function StatsView() {
   );
 }
 
+function PersonalPatterns({ stats, training }: { stats: PlayerStats; training: ReturnType<typeof useStore.getState>['training'] }) {
+  const setTrain = useStore(s => s.setTrain);
+  const phaseRows = PHASES.map(([phase, label]) => ({ label, ...stats.errorsByPhase[phase] }));
+  const phase = phaseRows.filter(row => row.moves).sort((a, b) => (b.blunders + b.mistakes) / b.moves - (a.blunders + a.mistakes) / a.moves)[0];
+  const lost = Object.entries(stats.firstLost).filter((entry): entry is [string, LossKinds] => !!entry[1]).sort((a, b) => lostTotal(b[1]) - lostTotal(a[1]))[0];
+  const cause = Object.entries(training.errors).filter(([, count]) => count > 0).sort((a, b) => b[1] - a[1])[0];
+  const totalErrors = Object.values(training.errors).reduce((sum, count) => sum + count, 0);
+  if (!phase && !lost && !cause) return null;
+  return <section className="personal-patterns">
+    <div className="section-row"><div><h2 className="section-title">Tu perfil de patrones</h2><p className="muted">Conclusiones extraídas de tus partidas, autopsias y ejercicios.</p></div><span className="pattern-badge">{totalErrors} causas registradas</span></div>
+    <div className="pattern-grid">
+      {cause && <article><span className="pattern-kicker">Tu causa más repetida</span><strong>{cause[0]}</strong><p>{cause[1]} {cause[1] === 1 ? 'vez registrada' : 'veces registradas'}. Convierte la próxima partida perdida en autopsia para afinar este patrón.</p></article>}
+      {phase && <article><span className="pattern-kicker">Tu fase más vulnerable</span><strong>{phase.label}</strong><p>{phase.blunders + phase.mistakes} errores graves o errores en {phase.moves} jugadas ({Math.round(((phase.blunders + phase.mistakes) / phase.moves) * 100)} %).</p></article>}
+      {lost && <article><span className="pattern-kicker">La primera pieza que más pierdes</span><strong>{PIECE_NAMES[lost[0]] ?? lost[0]}</strong><p>{lostTotal(lost[1])} veces fue la primera pieza no peón capturada. Revisa sus posiciones en la autopsia.</p></article>}
+    </div>
+    <button className="secondary pattern-action" onClick={() => setTrain('mistakes')}>Entrenar mis patrones ahora</button>
+  </section>;
+}
+
 function EloChart({ points }: { points: { elo: number; date: string }[] }) {
   const width = 640, height = 140, pad = 24;
   const min = Math.min(...points.map(p => p.elo)) - 100, max = Math.max(...points.map(p => p.elo)) + 100;
@@ -191,7 +220,7 @@ const QUALITY: { id: Quality; label: string; glyph: string; tone: string; hint: 
   { id: 'blunder', label: 'Errores graves', glyph: '??', tone: 'q-blunder', hint: 'Cambian el resultado de la partida.' },
 ];
 
-function QualitySection({ stats, onOpen }: { stats: PlayerStats; onOpen: (id: number) => void }) {
+function QualitySection({ stats, onShowAll }: { stats: PlayerStats; onShowAll: () => void }) {
   const total = Object.values(stats.quality).reduce((a, b) => a + b, 0);
   if (!total) return <p className="muted">Analiza tus partidas para ver la calidad de tus jugadas (brillantes, mejores, errores…).</p>;
   const pct = (n: number) => `${((n / total) * 100).toFixed(1).replace('.', ',')} %`;
@@ -210,11 +239,19 @@ function QualitySection({ stats, onOpen }: { stats: PlayerStats; onOpen: (id: nu
         ))}
       </ul>
       {stats.brilliant.length > 0 && (
-        <p className="quality-brilliant"><b>Tus jugadas brillantes:</b> {stats.brilliant.slice(0, 8).map((b, i) => <button key={i} className="link" onClick={() => b.id && onOpen(b.id)}>{b.label} contra {b.opponent}</button>)}</p>
+        <div className="quality-brilliant"><b>Tus jugadas brillantes:</b> <button className="link" onClick={onShowAll}>Ver las {stats.brilliant.length} jugadas y abrir una</button></div>
       )}
       <p className="muted small-note">Calculado con la evaluación de Stockfish guardada en cada jugada, con criterios parecidos a los de Chess.com y Lichess. No se marcan jugadas «geniales» (la única buena de la posición): haría falta analizar varias líneas en cada jugada.</p>
     </section>
   );
+}
+function BrilliantModal({ entries, onClose, onOpen }: { entries: PlayerStats['brilliant']; onClose: () => void; onOpen: (id: number, ply: number) => void }) {
+  return <div className="modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+    <section className="modal-card brilliant-modal" role="dialog" aria-modal="true" aria-labelledby="brilliant-title">
+      <div className="section-row"><div><h2 id="brilliant-title">Tus jugadas brillantes</h2><p className="muted small-note">{entries.length} {entries.length === 1 ? 'jugada encontrada' : 'jugadas encontradas'} en tus partidas analizadas.</p></div><button className="icon" onClick={onClose} aria-label="Cerrar">×</button></div>
+      <ul className="brilliant-list">{entries.map((entry, index) => <li key={`${entry.id}-${entry.ply}-${index}`}><span className="brilliant-mark">!!</span><div><b>{entry.label}</b><span className="muted"> contra {entry.opponent}</span></div>{entry.id !== undefined && <button className="link" onClick={() => onOpen(entry.id!, entry.ply)}>Ir a la jugada</button>}</li>)}</ul>
+    </section>
+  </div>;
 }
 
 const PIECE_NAMES: Record<string, string> = { q: 'Dama', r: 'Torre', b: 'Alfil', n: 'Caballo', p: 'Peón' };

@@ -18,6 +18,7 @@ import type { ErrorTag } from '../../training/model';
 import { peerConfig, peerUnavailableMessage } from '../../social/peerConfig';
 import { saveGameRecord } from '../../social/gameRecord';
 import { clockExpired, formatClock, tickClock } from '../../social/clocks';
+import { addReflection } from '../../storage/local';
 import { listGames, putGame, recordFromTree } from '../../storage/games';
 import { currentRating, ratingHistory } from '../../chess/platformRating';
 import { detectSide } from '../../training/autopsy';
@@ -40,6 +41,7 @@ export function PlayView() {
 
 const TAGS: ErrorTag[] = ['pieza colgada', 'amenaza no vista', 'mate fallado', 'cambio mal calculado', 'rey expuesto', 'apuro de tiempo', 'otro'];
 const outcome = (game: Chess) => game.isCheckmate() ? (game.turn() === 'w' ? '0-1' : '1-0') : game.isDraw() || game.isStalemate() ? '1/2-1/2' : '*';
+const humanPause = (minimumMs: number, startedAt: number) => new Promise<void>(resolve => window.setTimeout(resolve, Math.max(0, minimumMs - (performance.now() - startedAt))));
 
 function EngineGame() {
   const { training, recordGameOutcome, recordBotResult, setBotLevel, loadGame, prefs, setPrefs } = useStore();
@@ -79,16 +81,19 @@ function EngineGame() {
     setFen(game.current.fen()); setLast(from + to);
     if (game.current.isGameOver()) { void finish(); return; }
     setThinking(true); setStatus('El bot está pensando…');
+    const startedAt = performance.now();
     const fenNow = game.current.fen();
     // Under 1320 Stockfish can't weaken itself: the bot picks among its candidates like a weaker player.
     const think = elo >= STOCKFISH_FLOOR
       ? engine.current!.bestMove(fenNow, 300).then(result => result.bestMove)
       : engine.current!.analyzeMulti(fenNow, 8, 5).then(result => pickBotMove(fenNow, elo, (result.lines ?? []).filter(line => line.pv[0]).map(line => ({ uci: line.pv[0], score: line.score }))) ?? result.bestMove);
     think.then(uci => {
+      return humanPause(900 + Math.random() * 700, startedAt).then(() => {
       const reply = game.current.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
       if (reply) { setFen(game.current.fen()); setLast(uci.slice(0, 4)); }
       setThinking(false);
       if (game.current.isGameOver()) void finish(); else setStatus('Tu turno');
+      });
     }).catch(() => { setThinking(false); setStatus('Motor no disponible · tu turno'); });
   };
   const reset = () => { game.current.reset(); setFen(game.current.fen()); setLast(undefined); setStatus('Tu turno · juegas con blancas'); setThinking(false); setOver(null); setTag(null); setSavedId(undefined); setLevelNote(''); };
@@ -99,7 +104,7 @@ function EngineGame() {
     <section className="work">
       <div>
         <div className="board-frame"><ChessgroundBoard position={fen} movable={!thinking && !over ? 'white' : false} onPieceDrop={drop} lastMove={last} highlight={prefs.xray ? xrayHighlights(fen, 'w') : undefined} label="Partida contra el motor" /></div>
-        <div className="caption"><strong>{status}</strong><span>Bot · nivel {elo}{elo < STOCKFISH_FLOOR ? ' (Stockfish imitando a un jugador de ese nivel)' : ' (Stockfish limitado)'}</span></div>
+        <div className="caption"><strong className={thinking ? 'thinking-status' : ''} aria-live="polite" aria-atomic="true">{status}</strong><span>Bot · nivel {elo}{elo < STOCKFISH_FLOOR ? ' (Stockfish imitando a un jugador de ese nivel)' : ' (Stockfish limitado)'}</span></div>
         {prefs.xray && <XrayKey fen={fen} perspective="w" />}
       </div>
       <div className="side-panel">
@@ -114,11 +119,12 @@ function EngineGame() {
           <p className="advice">Tu Elo {real.speed} en {real.platform} es {real.rating}. <button className="link" onClick={() => setBotLevel(real.rating)}>Ajustar el bot a {real.rating}</button> (después seguirá adaptándose a tus resultados).</p>
         )}
         <p className="moves-inline">{history.length ? history.map((san, index) => index % 2 === 0 ? `${index / 2 + 1}.${san}` : san).join(' ') : 'Aún no hay jugadas.'}</p>
-        {over === '0-1' ? (
+        {over && over !== 'closed' ? (
           <div className="closing">
-            <h2 className="section-title">¿Qué causó la derrota?</h2>
+            <h2 className="section-title">{over === '0-1' ? '¿Qué causó la derrota?' : 'Antes de mirar el motor…'}</h2>
+            {over !== '0-1' && <p className="muted small-note">Elige lo que más te costó hoy. Esta reflexión queda separada de la evaluación del motor.</p>}
             <div className="chips">{TAGS.map(item => <button key={item} className={`chip ${tag === item ? 'on' : ''}`} aria-pressed={tag === item} onClick={() => setTag(item)}>{item}</button>)}</div>
-            <button className="primary" disabled={!tag} onClick={() => { if (tag) { recordGameOutcome(tag); toast.show('Causa guardada. El foco de la semana se actualizó.'); setTag(null); setOver('closed'); } }}>Guardar la causa</button>
+            <button className="primary" disabled={!tag} onClick={() => { if (tag) { if (over === '0-1') recordGameOutcome(tag); void addReflection({ reflection: tag, result: over, createdAt: new Date().toISOString() }).catch(() => toast.show('No se pudo guardar la reflexión en este navegador.')); toast.show(over === '0-1' ? 'Causa guardada. El foco de la semana se actualizó.' : 'Reflexión guardada para tu revisión.'); setTag(null); setOver('closed'); } }}>Guardar reflexión</button>
           </div>
         ) : null}
         {over && over !== '0-1' && over !== 'closed' && <p className="muted">{savedId ? 'La partida quedó guardada en Partidas.' : ''}</p>}

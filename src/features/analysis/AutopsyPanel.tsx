@@ -34,6 +34,15 @@ export function AutopsyPanel({ tree, onSelect, onNotice }: { tree: GameTree; onS
     const added = addMyPuzzles(puzzlesFrom(tree, findings));
     onNotice(added ? `${added} ${added === 1 ? 'puzzle nuevo' : 'puzzles nuevos'} en Entrenar → Mis errores.` : 'Estos errores ya estaban en tus puzzles.');
   };
+const lessonFor = (cause: string) => ({
+'pieza colgada': 'Antes de mover, comprueba qué piezas quedan atacadas y quién captura después.',
+'amenaza no vista': 'En cada turno del rival pregunta: ¿qué amenaza su última jugada?',
+'mate fallado': 'Busca primero jaques forzados y cuenta las casillas de escape del rey.',
+'cambio mal calculado': 'Compara toda la secuencia del cambio, no solo la primera captura.',
+'rey expuesto': 'No abras líneas contra tu rey mientras tus piezas sigan sin desarrollar.',
+'apuro de tiempo': 'Cuando quede poco tiempo, prioriza jugadas seguras y reduce las complicaciones.',
+'otro': 'Describe en una frase qué cambió en la posición antes de elegir tu jugada.',
+}[cause] ?? 'Busca la amenaza del rival antes de elegir tu siguiente jugada.');
 
   return (
     <section className="autopsy" aria-label="Autopsia de la partida">
@@ -50,17 +59,21 @@ export function AutopsyPanel({ tree, onSelect, onNotice }: { tree: GameTree; onS
       ) : findings.length === 0 ? (
         <p className="muted">Sin errores ni errores graves tuyos según Stockfish. Las imprecisiones quedan marcadas con ?! en la notación.</p>
       ) : (
-        <ol className="findings">
+<>
+<div className="autopsy-summary"><span><b>{findings.length}</b><small>decisiones críticas</small></span><span><b>{findings.filter(finding => finding.node.classification === 'blunder').length}</b><small>errores graves</small></span><span><b>{new Set(findings.map(finding => finding.cause)).size}</b><small>patrones detectados</small></span></div>
+<div className="autopsy-lesson"><span>Regla para recordar</span><strong>{lessonFor(findings[0].cause)}</strong></div>
+<ol className="findings">
           {findings.map(finding => (
             <li key={finding.id}>
               <button onClick={() => onSelect(finding.id)}>
                 <span className={`finding-move ${finding.node.classification}`}>{finding.label}{finding.node.classification === 'blunder' ? '??' : '?'}</span>
                 <span className="finding-cause">{finding.cause}</span>
-                <span className="finding-text">{finding.commentary.lines[0] ?? ''}</span>
+<span className="finding-text">{finding.commentary.lines.join(' ') || 'La evaluación cayó de forma significativa en esta posición.'}</span>
               </button>
             </li>
           ))}
         </ol>
+</>
       )}
       {side && (
         <ul className="action-list">

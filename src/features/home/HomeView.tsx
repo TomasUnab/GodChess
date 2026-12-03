@@ -7,12 +7,14 @@ import { dueEntries } from '../../chess/repertoire';
 import { listGames, type StoredGame } from '../../storage/games';
 import { Stat } from '../../ui/kit';
 import { Flap } from '../../ui/Flap';
+import { listTrainingLog, type TrainingLogEntry } from '../../storage/local';
 
 export function HomeView() {
   const { training, repertoire, go, setTrain, setPlay, setRepertoireSection, loadGame } = useStore();
   const firstGame = !training.botGames;
   const [games, setGames] = useState<StoredGame[] | null>(null);
-  useEffect(() => { listGames().then(rows => setGames(rows.slice(0, 6))).catch(() => setGames([])); }, []);
+  const [lastReflection, setLastReflection] = useState<TrainingLogEntry | null>(null);
+  useEffect(() => { listGames().then(rows => setGames(rows.slice(0, 6))).catch(() => setGames([])); listTrainingLog(40).then(log => setLastReflection(log.find(entry => entry.reflection) ?? null)).catch(() => undefined); }, []);
   const focus = weeklyFocus(training);
   const hasErrors = Object.values(training.errors).some(Boolean);
   const dueCards = dueReviews(training.reviews);
@@ -63,6 +65,17 @@ export function HomeView() {
         <Stat label="Partidas lentas" value={String(training.slowGames)} note="de 20 para aperturas" />
         <Stat label="Rating interno" value={String(training.rating)} note={`${training.xp} XP`} />
       </dl>
+
+      <section className="daily-plan">
+        <div className="section-row"><div><h2 className="section-title">Tu plan personal de hoy</h2><p className="muted">Una sesión corta basada en lo que más te cuesta, no en ejercicios genéricos.</p></div><span className="plan-focus">Foco: {focus.drill}</span></div>
+        <ol className="plan-steps">
+          <li><b>1</b><div><strong>Corrige tu patrón principal</strong><span>{focus.tag} · {training.errors[focus.tag]} {training.errors[focus.tag] === 1 ? 'registro' : 'registros'}</span></div><button className="link" onClick={() => setTrain(mineDue ? 'mistakes' : 'diagnosis')}>{mineDue ? 'Entrenar' : 'Empezar'}</button></li>
+          <li><b>2</b><div><strong>Repasa tu repertorio</strong><span>{lineDue ? `${lineDue} ${lineDue === 1 ? 'posición pendiente' : 'posiciones pendientes'} hoy` : 'No tienes posiciones pendientes'}</span></div><button className="link" onClick={() => setRepertoireSection(lineDue ? 'practice' : 'explorer')}>{lineDue ? 'Repasar' : 'Explorar'}</button></li>
+          <li><b>3</b><div><strong>Repasa sin pistas</strong><span>{puzzleDue ? `${puzzleDue} ejercicios pendientes hoy` : 'Sin ejercicios pendientes: juega una posición nueva'}</span></div><button className="link" onClick={() => setTrain('puzzles')}>{puzzleDue ? 'Resolver' : 'Practicar'}</button></li>
+          <li><b>4</b><div><strong>Juega y revisa una partida lenta</strong><span>{unanalysed ? `Tienes una partida sin analizar: ${unanalysed.white} contra ${unanalysed.black}` : 'Una partida nueva alimentará tu perfil personal'}</span></div><button className="link" onClick={() => unanalysed ? loadGame(unanalysed.pgn, { gameId: unanalysed.id, at: 'start' }) : setPlay('engine')}>{unanalysed ? 'Revisar' : 'Jugar'}</button></li>
+        </ol>
+      </section>
+      {lastReflection && <p className="personal-note"><span>Tu última reflexión</span><strong>{lastReflection.reflection}</strong><small>{lastReflection.result === '1-0' ? 'Victoria' : lastReflection.result === '0-1' ? 'Derrota' : 'Tablas'} · {new Date(lastReflection.createdAt).toLocaleDateString('es', { day: 'numeric', month: 'short' })}</small><button className="link" onClick={() => setTrain('journal')}>Ver diario</button></p>}
 
       <section className="recent">
         <div className="section-row">

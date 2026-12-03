@@ -52,7 +52,7 @@ export type PlayerStats = {
   allLost: Partial<Record<PieceSymbol, LossKinds>>;
   /** How your analysed moves rate, Chess.com style. */
   quality: Record<Quality, number>;
-  brilliant: { id?: number; label: string; fen: string; opponent: string }[];
+  brilliant: { id?: number; label: string; fen: string; opponent: string; ply: number }[];
   /** Games where you were at −3 or worse at some point, and how they ended. */
   comebacks: { lost: number; saved: number; won: number };
   elo: { id?: number; date: string; elo: number; accuracy: number }[];
@@ -116,7 +116,7 @@ export function playerStats(games: GameInput[], sideOf: (game: GameInput) => Sid
       const phase = phaseOf(parent.fen, node.ply);
       stats.errorsByPhase[phase].moves++;
       const quality = moveQuality(tree, parent.id, node.id, side, bookKeys);
-      if (quality) { stats.quality[quality]++; if (quality === 'brilliant') stats.brilliant.push({ id: game.id, label: `${Math.floor((node.ply - 1) / 2) + 1}${side === 'w' ? '.' : '…'}${node.san}`, fen: parent.fen, opponent: side === 'w' ? game.black : game.white }); }
+      if (quality) { stats.quality[quality]++; if (quality === 'brilliant') stats.brilliant.push({ id: game.id, label: `${Math.floor((node.ply - 1) / 2) + 1}${side === 'w' ? '.' : '…'}${node.san}`, fen: parent.fen, ply: node.ply, opponent: side === 'w' ? game.black : game.white }); }
       const bad = node.classification === 'blunder' || node.classification === 'mistake';
       if (!bad) return;
       stats.errorsByPhase[phase][node.classification === 'blunder' ? 'blunders' : 'mistakes']++;

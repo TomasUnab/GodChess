@@ -26,13 +26,14 @@ export function MoveText({ tree, current, onSelect, figurines }: Props) {
     const white = isWhiteMove(node);
     const moveNags = node.nags.filter(nag => nag >= 1 && nag <= 6).map(nag => NAG_SYMBOLS[nag]).join('');
     const posNags = node.nags.filter(nag => nag > 6).map(nag => NAG_SYMBOLS[nag]).filter(Boolean).join(' ');
-    // Colour follows the glyph: ?? red, ? amber, ?! only its symbol.
-    const tone = node.nags.includes(4) || (node.classification === 'blunder' && !node.nags.includes(2)) ? 'bad' : node.nags.includes(2) || node.classification === 'mistake' ? 'mistake' : node.nags.includes(1) || node.nags.includes(3) ? 'strong' : '';
+    // Brilliant moves get their own treatment: teal and !!, distinct from a
+    // merely good move marked with !.
+    const tone = node.nags.includes(3) ? 'brilliant' : node.nags.includes(4) || (node.classification === 'blunder' && !node.nags.includes(2)) ? 'bad' : node.nags.includes(2) || node.classification === 'mistake' ? 'mistake' : node.nags.includes(1) ? 'strong' : '';
     return (
       <Fragment key={id}>
         <button type="button" tabIndex={-1} className={`mv ${depth === 0 ? 'main' : ''} ${tone}`} aria-current={id === current ? 'true' : undefined} onClick={() => onSelect(id)}>
           {white ? <span className="num">{moveNumber(node)}.</span> : showNumber ? <span className="num">{moveNumber(node)}…</span> : null}
-          {label(node)}{moveNags && <span className="nag">{moveNags}</span>}
+          {label(node)}{moveNags && <span className={`nag ${node.nags.includes(3) ? 'brilliant-nag' : ''}`}>{moveNags}</span>}
         </button>
         {posNags && <span className="nag pos">{posNags}</span>}
         {node.comment && <span className="comment">{node.comment}</span>}

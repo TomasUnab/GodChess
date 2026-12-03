@@ -415,6 +415,8 @@ function Journal() {
   useEffect(() => { listTrainingLog().then(setLog).catch(() => setLog([])); }, []);
   const total = Object.values(training.errors).reduce((a, b) => a + b, 0);
   const max = Math.max(1, ...Object.values(training.errors));
+const reflections = (log ?? []).filter(entry => entry.reflection);
+const reflectionRows = Object.entries(reflections.reduce<Record<string, number>>((counts, entry) => { const key = entry.reflection!; counts[key] = (counts[key] ?? 0) + 1; return counts; }, {})).sort((a, b) => b[1] - a[1]);
   const exportData = () => {
     const blob = new Blob([JSON.stringify({ training, log }, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob); const link = document.createElement('a');
@@ -431,6 +433,7 @@ function Journal() {
           <ul className="bars">
             {TAGS.map(tag => <li key={tag}><span>{tag}</span><i style={{ width: `${(training.errors[tag] / max) * 100}%` }} className={training.errors[tag] === max && total ? 'top' : ''} /><b>{training.errors[tag]}</b></li>)}
           </ul>
+{reflectionRows.length > 0 && <div className="reflection-summary"><h3>Lo que tú sentiste</h3><p className="muted small-note">Tus reflexiones después de jugar, antes de mirar el motor.</p><ul>{reflectionRows.slice(0, 5).map(([tag, count]) => <li key={tag}><span>{tag}</span><b>{count}</b></li>)}</ul></div>}
         </div>
         <div>
           <h2 className="section-title">Últimos intentos</h2>
@@ -440,8 +443,8 @@ function Journal() {
               <tbody>{log.map(entry => (
                 <tr key={entry.id}>
                   <td className="num">{new Date(entry.createdAt).toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td>
-                  <td>{entry.id.startsWith('cct') ? 'Escaneo CCT' : `Puzzle ${entry.puzzleId}${entry.rating ? ` · ${entry.rating}` : ''}`}</td>
-                  <td className={(entry.solved ?? entry.valid) ? 'good' : 'bad'}>{(entry.solved ?? entry.valid) ? 'Correcto' : 'Fallado'}</td>
+                  <td>{entry.reflection ? `Reflexión postpartida · ${entry.reflection}` : entry.id.startsWith('cct') ? 'Escaneo CCT' : `Puzzle ${entry.puzzleId}${entry.rating ? ` · ${entry.rating}` : ''}`}</td>
+                  <td className={entry.reflection ? 'muted' : (entry.solved ?? entry.valid) ? 'good' : 'bad'}>{entry.reflection ? (entry.result === '1-0' ? 'Victoria' : entry.result === '0-1' ? 'Derrota' : entry.result === '1/2-1/2' ? 'Tablas' : 'Partida') : (entry.solved ?? entry.valid) ? 'Correcto' : 'Fallado'}</td>
                 </tr>
               ))}</tbody>
             </table>

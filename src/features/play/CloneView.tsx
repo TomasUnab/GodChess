@@ -6,6 +6,7 @@ import { ChessgroundBoard } from '../../ui/ChessgroundBoard';
 import { PageHead } from '../../ui/kit';
 import { Flap } from '../../ui/Flap';
 import { sharedEngine } from '../../engine/client';
+const humanPause = (minimumMs: number, startedAt: number) => new Promise<void>(resolve => window.setTimeout(resolve, Math.max(0, minimumMs - (performance.now() - startedAt))));
 import { listGames, putGame, recordFromTree } from '../../storage/games';
 import { detectSide } from '../../training/autopsy';
 import { bookMove, buildClone, cloneMove, type CloneProfile } from '../../chess/clone';
@@ -14,9 +15,11 @@ import { OnlineImport } from './OnlineImport';
 import { parsePgn } from '../../chess/pgn';
 import { today } from '../../chess/tree';
 import type { Phase } from '../../chess/stats';
+import { addReflection } from '../../storage/local';
 
 
 const PHASES: [Phase, string][] = [['opening', 'Apertura'], ['middlegame', 'Medio juego'], ['endgame', 'Final']];
+const REFLECTION_TAGS = ['pieza colgada', 'amenaza no vista', 'mate fallado', 'cambio mal calculado', 'rey expuesto', 'apuro de tiempo', 'otro'];
 
 /** Play "your double": a bot fitted on your own games (your openings, your error rate per phase). */
 export function CloneView() {
@@ -29,6 +32,7 @@ export function CloneView() {
   const [status, setStatus] = useState('');
   const [thinking, setThinking] = useState(false);
   const [over, setOver] = useState<string | null>(null);
+const [reflection, setReflection] = useState<string | null>(null);
   const [savedId, setSavedId] = useState<number>();
   const [fromBook, setFromBook] = useState(0);
   const [imitated, setImitated] = useState<string[]>([]);
@@ -67,6 +71,7 @@ export function CloneView() {
     if (!profile) return;
     const board = game.current;
     setThinking(true); setStatus('Tu doble está pensando…');
+    const startedAt = performance.now();
     try {
       let uci: string | null = null;
       const book = bookMove(profile, board.fen());
@@ -78,14 +83,14 @@ export function CloneView() {
         uci = choice?.uci ?? result.bestMove;
         if (choice && choice.reason !== 'engine') setImitated(list => [...list, choice.reason === 'blunder' ? 'error al azar' : choice.reason]);
       }
-      if (uci) { board.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }); setFen(board.fen()); setLast(uci); }
+      if (uci) { await humanPause(800 + Math.random() * 800, startedAt); board.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }); setFen(board.fen()); setLast(uci); }
       if (board.isGameOver()) void finish(); else setStatus('Tu turno');
     } catch { setStatus('Tu doble no pudo mover. Prueba otra vez.'); }
     finally { setThinking(false); }
   };
 
   const start = (side: 'w' | 'b') => {
-    game.current.reset(); setColor(side); setFen(game.current.fen()); setLast(undefined); setOver(null); setSavedId(undefined); setFromBook(0); setImitated([]);
+game.current.reset(); setColor(side); setFen(game.current.fen()); setLast(undefined); setOver(null); setReflection(null); setSavedId(undefined); setFromBook(0); setImitated([]);
     setStatus(side === 'w' ? 'Tu turno · juegas con blancas' : 'Tu doble abre la partida');
     if (side === 'b') window.setTimeout(() => void reply(), 300);
   };
@@ -122,7 +127,7 @@ export function CloneView() {
     <section className="work">
       <div>
         <div className="board-frame"><ChessgroundBoard position={fen} boardOrientation={color === 'w' ? 'white' : 'black'} movable={!thinking && !over && game.current.turn() === color ? (color === 'w' ? 'white' : 'black') : false} onPieceDrop={drop} lastMove={last} label="Partida contra tu doble" /></div>
-        <div className="caption"><strong>{status || 'Elige color y empieza'}</strong><span>{[fromBook ? `${fromBook} ${fromBook === 1 ? 'jugada' : 'jugadas'} de tu libro` : '', imitated.length ? `imitó ${imitated.length} ${imitated.length === 1 ? 'error tuyo' : 'errores tuyos'} (${[...new Set(imitated)].join(', ')})` : ''].filter(Boolean).join(' · ')}</span></div>
+<div className="caption"><strong className={thinking ? 'thinking-status' : ''} aria-live="polite" aria-atomic="true">{status || 'Elige color y empieza'}</strong><span>{[fromBook ? `${fromBook} ${fromBook === 1 ? 'jugada' : 'jugadas'} de tu libro` : '', imitated.length ? `imitó ${imitated.length} ${imitated.length === 1 ? 'error tuyo' : 'errores tuyos'} (${[...new Set(imitated)].join(', ')})` : ''].filter(Boolean).join(' · ')}</span></div>
       </div>
       <div className="side-panel">
         <PageHead title="Contra tu doble" lede="Un rival entrenado con tus propias partidas. En las posiciones que ya jugaste repite tus jugadas; fuera de ellas, Stockfish le propone cinco candidatas y elige como lo harías tú, con tus mismos errores en cada fase." />
@@ -136,6 +141,7 @@ export function CloneView() {
         <ul className="clone-phases">{PHASES.map(([phase, label]) => <li key={phase}><b>{label}</b><span>{rate(phase)}</span></li>)}</ul>
         <Likeness profile={profile} />
         {profile.analysed === 0 && <p className="advice">Ninguna de tus partidas está analizada: fuera del libro tu doble usa un perfil de principiante por defecto. Analiza tus partidas en Partidas → Tus estadísticas para que copie tus errores reales.</p>}
+{over && !reflection && <div className="closing"><h2 className="section-title">¿Qué te costó contra tu propio doble?</h2><p className="muted small-note">Tu doble imita tus patrones. Esta respuesta ayuda a decidir qué revisar después.</p><div className="chips">{REFLECTION_TAGS.map(tag => <button key={tag} className="chip" onClick={() => { setReflection(tag); void addReflection({ reflection: tag, result: over, createdAt: new Date().toISOString() }).catch(() => setStatus('No se pudo guardar la reflexión.')); }}>{tag}</button>)}</div></div>}
         <div className="row">
           {!playing || over ? <>
             <button className="primary" onClick={() => start('w')}>Jugar con blancas</button>

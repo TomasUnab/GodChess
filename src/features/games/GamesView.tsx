@@ -5,6 +5,8 @@ import { catalogNumber, deleteGame, deleteGames, importPgn, listGames, migrateLe
 import { PageHead, SubNav, Toast, useToast } from '../../ui/kit';
 import { StatsView } from './StatsView';
 import { OnlineImport } from '../play/OnlineImport';
+import { playerStats, type PlayerStats, type Quality } from '../../chess/stats';
+import { detectSide } from '../../training/autopsy';
 
 type SortKey = 'id' | 'white' | 'black' | 'date' | 'plies' | 'eco';
 const SOURCE_LABEL: Record<StoredGame['source'], string> = { import: 'Importada', engine: 'Contra el motor', p2p: 'P2P', analysis: 'Análisis' };
@@ -36,6 +38,7 @@ function GamesBase() {
   const loadGame = useStore(s => s.loadGame);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [confirm, setConfirm] = useState<{ ids: number[]; label: string } | null>(null);
+  const [preview, setPreview] = useState<StoredGame | null>(null);
 
   const refresh = () => listGames().then(rows => { setGames(rows); setFailed(false); }).catch(() => { setGames([]); setFailed(true); });
   useEffect(() => { void migrateLegacyGames().finally(refresh); }, []);
@@ -154,10 +157,10 @@ function GamesBase() {
             <tbody>
               {!games && Array.from({ length: 6 }, (_, index) => <tr key={index} className="skeleton-row"><td colSpan={11}><span /></td></tr>)}
               {rows.map(game => (
-                <tr key={game.id} className={game.id !== undefined && selected.has(game.id) ? 'selected' : ''} onDoubleClick={() => loadGame(game.pgn, { gameId: game.id, at: 'start' })}>
+                <tr key={game.id} className={game.id !== undefined && selected.has(game.id) ? 'selected' : ''} onDoubleClick={() => setPreview(game)}>
                   <td className="check-col"><input type="checkbox" checked={game.id !== undefined && selected.has(game.id)} onChange={() => game.id !== undefined && toggle(game.id)} aria-label={`Seleccionar partida ${catalogNumber(game.id)}`} /></td>
                   <td className="num cat">{String(game.id).padStart(4, '0')}</td>
-                  <td><button className="cell-link" onClick={() => loadGame(game.pgn, { gameId: game.id, at: 'start' })}>{game.white}</button>{game.whiteElo && <small> {game.whiteElo}</small>}</td>
+                  <td><button className="cell-link" onClick={() => setPreview(game)}>{game.white}</button>{game.whiteElo && <small> {game.whiteElo}</small>}</td>
                   <td>{game.black}{game.blackElo && <small> {game.blackElo}</small>}</td>
                   <td className="res">{game.result.replace('1/2-1/2', '½–½').replace('-', '–')}</td>
                   <td className="date">{game.date.replace(/\./g, '/')}</td>
@@ -181,7 +184,37 @@ function GamesBase() {
         </div>
       )}
       {dragging && <div className="drop-hint" aria-hidden="true">Suelta el archivo PGN para importarlo</div>}
+      {preview && <GamePreview game={preview} playerName={useStore.getState().prefs.playerName} onClose={() => setPreview(null)} onOpen={() => { loadGame(preview.pgn, { gameId: preview.id, at: 'start' }); setPreview(null); }} />}
       <Toast message={toast.message} />
     </div>
   );
+}
+
+const QUALITY_ORDER: { id: Quality; label: string; glyph: string; tone: string }[] = [
+  { id: 'brilliant', label: 'Brillantes', glyph: '!!', tone: 'q-brilliant' },
+  { id: 'best', label: 'Mejores', glyph: '★', tone: 'q-best' },
+  { id: 'excellent', label: 'Excelentes', glyph: '✓', tone: 'q-good' },
+  { id: 'good', label: 'Normales', glyph: '·', tone: 'q-good' },
+  { id: 'book', label: 'Teoría', glyph: '📖', tone: 'q-book' },
+  { id: 'inaccuracy', label: 'Imprecisiones', glyph: '?!', tone: 'q-dubious' },
+  { id: 'mistake', label: 'Errores', glyph: '?', tone: 'q-mistake' },
+  { id: 'blunder', label: 'Errores graves', glyph: '??', tone: 'q-blunder' },
+];
+
+function GamePreview({ game, playerName, onClose, onOpen }: { game: StoredGame; playerName: string; onClose: () => void; onOpen: () => void }) {
+  const sideOf = (value: { white: string; black: string }) => detectSide({ White: value.white, Black: value.black }, playerName);
+  const stats = playerStats([game], sideOf);
+  const total = Object.values(stats.quality).reduce((sum, value) => sum + value, 0);
+  const analysed = stats.analysed > 0;
+  return <div className="modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+    <section className="modal-card game-preview" role="dialog" aria-modal="true" aria-labelledby="preview-title">
+      <div className="section-row"><div><h2 id="preview-title">Resumen de la partida</h2><p className="muted">{game.white} contra {game.black} · {game.result.replace('1/2-1/2', '½–½')}</p></div><button className="icon" onClick={onClose} aria-label="Cerrar">×</button></div>
+      {!analysed ? <p className="advice">Esta partida todavía no tiene análisis suficiente. Ábrela para analizarla con Stockfish.</p> : <>
+        <div className="preview-stats">{QUALITY_ORDER.map(item => <div key={item.id}><span className={`q-glyph ${item.tone}`}>{item.glyph}</span><b>{stats.quality[item.id]}</b><small>{item.label}</small></div>)}</div>
+        <p className="muted small-note">{total.toLocaleString('es')} jugadas clasificadas. Las brillantes y mejores dependen de la evaluación guardada.</p>
+        {stats.brilliant.length > 0 && <div className="quality-brilliant"><b>Brillantes:</b> {stats.brilliant.map(entry => `${entry.label}`).join(', ')}</div>}
+      </>}
+      <div className="preview-actions"><button className="primary" onClick={onOpen}>Abrir análisis</button><button className="secondary" onClick={onClose}>Cerrar</button></div>
+    </section>
+  </div>;
 }
